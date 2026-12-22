@@ -2,7 +2,7 @@
 # A real image, because the cluster only accepts images from this organization.
 image:
   repository: ghcr.io/horreo-platform/payments-api
-  digest: sha256:d2560ee018b5f1c7300a87f234d285cb18287e740dea9142d5899a9d0b374a3c
+  digest: sha256:3e86c73c39d9eba437d80823b36e46cb169f7478d15736152622a581c336eb5d
 replicas: 1
 env:
   LOG_LEVEL: info
