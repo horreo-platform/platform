@@ -120,6 +120,12 @@ tasks:
       # root is healthy once the ApplicationSet has created one Application per service.
       - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m"
       - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m"
+      - "{{.KUBECTL}} -n argocd wait applications --all --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m"
+      # An Application is briefly healthy before its Deployment starts, so check the Deployments too.
+      - |
+        if [ -n "$({{.KUBECTL}} get deployments --all-namespaces --selector service --output name)" ]; then
+          {{.KUBECTL}} wait deployments --all-namespaces --selector service --for=condition=Available --timeout=5m
+        fi
       - "{{.KUBECTL}} -n argocd wait applications --all --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m"
 
   down:
