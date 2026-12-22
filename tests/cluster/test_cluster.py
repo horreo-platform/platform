@@ -62,13 +62,22 @@ class ClusterTest(unittest.TestCase):
 
     def test_other_namespaces_cannot_reach_the_service(self):
         image = yaml.safe_load(Path(__file__).parents[2].joinpath(VALUES).read_text(encoding="utf-8"))["image"]
-        result = kubectl(
-            "-n", "default", "run", "network-probe", "--rm", "-i", "--restart=Never", "--quiet",
+        pod = f"network-probe-{int(time.time())}"
+        self.addCleanup(kubectl, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false")
+        created = kubectl(
+            "-n", "default", "run", pod, "--restart=Never",
             f"--image={image['repository']}@{image['digest']}", "--command", "--",
             "sh", "-c", "curl -s -o /dev/null -m 5 http://hello.hello-dev/readyz; echo exit=$?",
         )  # fmt: skip
+        self.assertEqual(created.returncode, 0, created.stderr)
+        # Read the logs once it has finished: attaching to a pod this short can miss its output.
+        done = kubectl(
+            "-n", "default", "wait", f"pod/{pod}", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=60s"
+        )
+        self.assertEqual(done.returncode, 0, done.stderr)
+        output = kubectl("-n", "default", "logs", pod).stdout
         # 7 is refused and 28 is timed out. Anything else, such as a DNS error, proves nothing.
-        self.assertRegex(result.stdout, r"exit=(7|28)\b", result.stderr)
+        self.assertRegex(output, r"exit=(7|28)\b")
 
     @unittest.skipUnless(os.environ.get("HORREO_TEST_REPO"), "HORREO_TEST_REPO is not a writable Git repository")
     def test_git_change_reaches_the_cluster(self):
