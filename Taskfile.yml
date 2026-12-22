@@ -1,0 +1,124 @@
+---
+version: '3'
+
+tasks:
+  default:
+    desc: List the available tasks
+    silent: true
+    cmds:
+      - '{{q .TASK_EXE}} --list'
+
+  doctor:
+    desc: Check the tools listed in versions.yaml and the Docker daemon
+    silent: true
+    # Runs in Task's embedded shell. Only builtins and `cat` (bundled with Task on
+    # Windows) are used, so it works before anything else is installed.
+    vars:
+      VERSIONS_YAML:
+        sh: cat versions.yaml
+      VERSIONS:
+        ref: fromYaml .VERSIONS_YAML
+    cmds:
+      - |
+        failed=0
+
+        check_docker() {
+          # MemTotal is empty or 0 when the daemon does not answer.
+          mem=$(docker info --format '{{"{{.MemTotal}}"}}' 2>/dev/null) || mem=""
+          if ! [[ $mem =~ ^[1-9][0-9]* ]]; then
+            echo "FAIL     docker daemon is not responding: start Docker Desktop"
+            failed=1
+            return 0
+          fi
+          mem=${BASH_REMATCH[0]}
+          mib=$((mem / 1048576))
+          # memory=8GB shows up as a bit less than 8 GiB: accept 7 to 8.5 GiB.
+          if [ "$mib" -ge 7168 ] && [ "$mib" -le 8704 ]; then
+            echo "OK       docker memory: $mib MiB"
+          else
+            echo "WARN     docker memory is $mib MiB, expected about 8 GB:" \
+              "set memory=8GB under [wsl2] in %UserProfile%\\.wslconfig, then run 'wsl --shutdown'"
+          fi
+        }
+
+        # missing and check take: NAME PINNED_VERSION WINGET_ID DOCS_URL
+        missing() {
+          failed=1
+          if [ '{{OS}}' = windows ]; then
+            echo "MISSING  $1: winget install --exact --id $3 --version $2"
+          else
+            echo "MISSING  $1: install version $2, see $4"
+          fi
+        }
+
+        check() {
+          if ! command -v "$1" >/dev/null 2>&1; then
+            missing "$@"
+            return 0
+          fi
+
+          # The pinned docker version is Docker Desktop's, which the CLI does not report.
+          if [ "$1" = docker ]; then
+            echo "OK       docker CLI found"
+            check_docker
+            return 0
+          fi
+
+          case $1 in
+            kubectl) out=$(kubectl version --client 2>&1) || out="" ;;
+            helm) out=$(helm version --short 2>&1) || out="" ;;
+            *) out=$("$1" --version 2>&1) || out="" ;;
+          esac
+
+          if ! [[ $out =~ [0-9]+\.[0-9]+\.[0-9]+ ]]; then
+            # Windows ships a fake python.exe that only opens the Microsoft Store.
+            missing "$@"
+          elif [ "${BASH_REMATCH[0]}" = "$2" ]; then
+            echo "OK       $1 $2"
+          else
+            echo "WARN     $1 ${BASH_REMATCH[0]} installed, versions.yaml pins $2"
+          fi
+        }
+
+        {{range $name, $tool := .VERSIONS.tools -}}
+        check {{q $name}} {{q $tool.version}} {{q $tool.winget}} {{q $tool.docs}}
+        {{end -}}
+
+        exit "$failed"
+
+  setup:
+    desc: Install the Python packages used by `task test`
+    cmds:
+      - python -m pip install -r requirements-dev.txt
+
+  lint:yaml:
+    desc: Lint YAML files
+    cmds:
+      - yamllint --strict .
+
+  lint:workflows:
+    desc: Lint GitHub Actions workflows
+    cmds:
+      - actionlint
+      - zizmor --offline .github/workflows
+
+  lint:tofu:
+    desc: Check formatting and validate the OpenTofu configuration
+    cmds:
+      - tofu -chdir=infra fmt -check -recursive
+      - tofu -chdir=infra init -backend=false -input=false
+      - tofu -chdir=infra validate
+
+  test:versions:
+    desc: Run the unit tests and check that pinned versions match versions.yaml
+    cmds:
+      - python -m unittest discover -s tests
+      - python tests/check_versions.py
+
+  test:
+    desc: Run all linters and tests
+    cmds:
+      - task: lint:yaml
+      - task: lint:workflows
+      - task: test:versions
+      - task: lint:tofu

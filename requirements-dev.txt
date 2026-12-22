@@ -1,0 +1,6 @@
+# Keep in sync with `linters:` in versions.yaml (checked by tests/check_versions.py).
+yamllint==1.38.0
+zizmor==1.33.1
+actionlint-py==1.7.12.25
+pyyaml==6.0.5
+pathspec==1.1.1

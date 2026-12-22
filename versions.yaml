@@ -1,0 +1,87 @@
+---
+# Single source of truth for every pinned version. Never use `latest`.
+# GitHub Actions needs SHAs written in each workflow, so tests/check_versions.py
+# fails when a workflow or the OpenTofu configuration drifts from this file.
+
+# Command line tools a developer needs. Read by `task doctor`.
+tools:
+  docker:
+    version: "4.103.0"  # Docker Desktop, not the engine
+    winget: Docker.DockerDesktop
+    docs: https://docs.docker.com/desktop/release-notes/
+  k3d:
+    version: "5.9.0"
+    winget: k3d.k3d
+    docs: https://github.com/k3d-io/k3d/releases/tag/v5.9.0
+  kubectl:
+    version: "1.37.4"  # Same minor as the cluster
+    winget: Kubernetes.kubectl
+    docs: https://kubernetes.io/releases/version-skew-policy/
+  helm:
+    version: "4.3.3"
+    winget: Helm.Helm
+    docs: https://github.com/helm/helm/releases/tag/v4.3.3
+  tofu:
+    version: "1.13.12"
+    winget: OpenTofu.Tofu
+    docs: https://github.com/opentofu/opentofu/releases/tag/v1.13.12
+  task:
+    version: "3.55.0"
+    winget: Task.Task
+    docs: https://github.com/go-task/task/releases/tag/v3.55.0
+  gh:
+    version: "2.108.0"
+    winget: GitHub.cli
+    docs: https://github.com/cli/cli/releases/tag/v2.108.0
+  python:
+    version: "3.12.10"  # Runs the linters and tests
+    winget: Python.Python.3.12
+    docs: https://www.python.org/downloads/release/python-31210/
+
+# Python packages used by `task test`. Installed from requirements-dev.txt.
+linters:
+  yamllint: "1.38.0"
+  zizmor: "1.33.1"
+  actionlint-py: "1.7.12.25"  # Wraps actionlint 1.7.12
+  pyyaml: "6.0.5"  # Imported by tests/check_versions.py
+  pathspec: "1.1.1"  # Dependency of yamllint
+
+cluster:
+  # Latest minor that Argo CD 3.6 is tested against:
+  # https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/
+  k3s:
+    version: v1.37.4+k3s1
+    image: docker.io/rancher/k3s:v1.37.4-k3s1
+
+charts:
+  argo-cd:
+    version: "10.20.12"
+    appVersion: v3.6.6
+    repo: https://argoproj.github.io/argo-helm
+  kube-prometheus-stack:
+    version: "96.9.2"
+    appVersion: v0.96.0
+    repo: https://prometheus-community.github.io/helm-charts
+  loki:
+    version: "22.6.0"
+    appVersion: "3.7.11"
+    repo: https://grafana-community.github.io/helm-charts
+  alloy:
+    version: "1.17.0"
+    appVersion: v1.23.0
+    repo: https://grafana.github.io/helm-charts
+
+# Full commit SHAs. Tags can be moved, commits cannot.
+actions:
+  actions/checkout:
+    version: v7.0.1
+    sha: 3d3c42e5aac5ba805825da76410c181273ba90b1
+  actions/setup-python:
+    version: v7.1.0
+    sha: 6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+  opentofu/setup-opentofu:
+    version: v2.0.2
+    sha: a1320f892987e89d278cc92dc5adc984fb93aca4
+  go-task/setup-task:
+    version: v2.2.0
+    sha: a00fbb05ce67b35648be3c78cbc9fd85354c757e
