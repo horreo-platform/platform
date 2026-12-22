@@ -1,0 +1,46 @@
+# Rules that the built-in `restricted` Pod Security level does not cover.
+# They check Pods, not Deployments, so there is no other way in.
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: service-pods
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: [v1]
+        operations: [CREATE, UPDATE]
+        resources: [pods, pods/ephemeralcontainers]
+  variables:
+    - name: containers
+      expression: object.spec.containers + object.spec.?initContainers.orValue([])
+    - name: images
+      expression: >-
+        variables.containers.map(c, c.image)
+        + object.spec.?ephemeralContainers.orValue([]).map(c, c.image)
+  validations:
+    - expression: >-
+        variables.images.all(i,
+        i.startsWith({{ .Values.imageRegistry | squote }}) && i.matches('@sha256:[0-9a-f]{64}$'))
+      message: Images must come from {{ .Values.imageRegistry }} and be pinned by digest
+    - expression: >-
+        variables.containers.all(c, has(c.resources) && has(c.resources.limits)
+        && 'cpu' in c.resources.limits && 'memory' in c.resources.limits)
+      message: Every container needs CPU and memory limits
+    - expression: >-
+        variables.containers.all(c, c.?securityContext.?readOnlyRootFilesystem.orValue(false))
+      message: Every container needs a read-only root filesystem
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: service-pods
+spec:
+  policyName: service-pods
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchExpressions:
+        - key: service
+          operator: Exists

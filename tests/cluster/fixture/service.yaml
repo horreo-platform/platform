@@ -1,0 +1,7 @@
+---
+# The service that CI registers in its temporary cluster, instead of the real ones.
+name: smoke-test
+owner: horreo-platform
+description: Fixture for the cluster tests
+template: node-api
+repoURL: git://host.k3d.internal/smoke-test.git

@@ -1,4 +1,10 @@
-"""Phase 1 acceptance checks. They need a cluster created by `task up`."""
+"""Acceptance checks for a cluster created by `task up`.
+
+HORREO_TEST_SERVICE is a registered service (payments-api by default).
+HORREO_TEST_REPO is a Git repository with its deploy branch that the tests may change.
+Without it, the tests that push commits are skipped.
+"""
+import copy
 import json
 import os
 import subprocess
@@ -11,24 +17,37 @@ from pathlib import Path
 
 import yaml
 
-VALUES = "gitops/examples/hello/values-dev.yaml"
+SERVICE = os.environ.get("HORREO_TEST_SERVICE", "payments-api")
+REPO = os.environ.get("HORREO_TEST_REPO")
+DEV = f"{SERVICE}-dev"
+PROD = f"{SERVICE}-prod"
 
 
-def kubectl(*args):
+def kubectl(*args, stdin=None):
     command = ["kubectl", "--context", "k3d-horreo", *args]
-    return subprocess.run(command, capture_output=True, text=True, encoding="utf-8")
+    return subprocess.run(command, input=stdin, capture_output=True, text=True, encoding="utf-8")
 
 
-def get(host, path="/"):
+def get(host, path="/readyz"):
     """Request through Traefik. Sending Host avoids depending on *.localhost in DNS."""
     request = urllib.request.Request(f"http://127.0.0.1:8080{path}", headers={"Host": f"{host}:8080"})
     try:
         with urllib.request.urlopen(request, timeout=5) as response:
-            return response.status, response.read().decode()
+            return response.status
     except urllib.error.HTTPError as error:
-        return error.code, ""
+        return error.code
     except OSError:
-        return 0, ""
+        return 0
+
+
+def deployment(namespace):
+    result = kubectl("-n", namespace, "get", "deployment", SERVICE, "-o", "json")
+    return json.loads(result.stdout) if result.returncode == 0 else None
+
+
+def image(namespace):
+    found = deployment(namespace)
+    return found and found["spec"]["template"]["spec"]["containers"][0]["image"]
 
 
 class ClusterTest(unittest.TestCase):
@@ -40,34 +59,35 @@ class ClusterTest(unittest.TestCase):
             time.sleep(2)
         self.fail(f"{message} (waited {seconds} s)")
 
-    def deployment(self):
-        result = kubectl("-n", "hello-dev", "get", "deployment", "hello", "-o", "json")
-        return json.loads(result.stdout) if result.returncode == 0 else None
 
-    def test_example_service_answers_through_the_ingress(self):
-        self.wait_for(lambda: get("hello.dev.localhost", "/readyz")[0] == 200, 60, "hello does not answer")
+class PlatformTest(ClusterTest):
+    def test_service_answers_through_the_ingress(self):
+        self.wait_for(lambda: get(f"{SERVICE}.dev.localhost") == 200, 60, f"{DEV} does not answer")
 
     def test_argo_cd_answers_through_the_ingress(self):
-        self.wait_for(lambda: get("argocd.localhost", "/healthz")[0] == 200, 60, "Argo CD does not answer")
+        self.wait_for(lambda: get("argocd.localhost", "/healthz") == 200, 60, "Argo CD does not answer")
 
     def test_deleted_deployment_is_restored(self):
-        before = self.deployment()["metadata"]["uid"]
-        self.assertEqual(kubectl("-n", "hello-dev", "delete", "deployment", "hello").returncode, 0)
+        before = deployment(DEV)["metadata"]["uid"]
+        self.assertEqual(kubectl("-n", DEV, "delete", "deployment", SERVICE).returncode, 0)
 
         def restored():
-            now = self.deployment()
+            now = deployment(DEV)
             return now and now["metadata"]["uid"] != before and now.get("status", {}).get("availableReplicas")
 
         self.wait_for(restored, 180, "Argo CD did not restore the Deployment")
 
     def test_other_namespaces_cannot_reach_the_service(self):
-        image = yaml.safe_load(Path(__file__).parents[2].joinpath(VALUES).read_text(encoding="utf-8"))["image"]
+        # The service image has no shell or curl, but it does have Node.
+        script = (
+            f"fetch('http://{SERVICE}.{DEV}/readyz', {{signal: AbortSignal.timeout(5000)}})"
+            ".then(r => console.log('reached', r.status), e => console.log('blocked', e.cause?.code ?? e.name))"
+        )
         pod = f"network-probe-{int(time.time())}"
         self.addCleanup(kubectl, "-n", "default", "delete", "pod", pod, "--ignore-not-found", "--wait=false")
         created = kubectl(
-            "-n", "default", "run", pod, "--restart=Never",
-            f"--image={image['repository']}@{image['digest']}", "--command", "--",
-            "sh", "-c", "curl -s -o /dev/null -m 5 http://hello.hello-dev/readyz; echo exit=$?",
+            "-n", "default", "run", pod, "--restart=Never", f"--image={image(DEV)}",
+            "--command", "--", "/nodejs/bin/node", "-e", script,
         )  # fmt: skip
         self.assertEqual(created.returncode, 0, created.stderr)
         # Read the logs once it has finished: attaching to a pod this short can miss its output.
@@ -75,25 +95,93 @@ class ClusterTest(unittest.TestCase):
             "-n", "default", "wait", f"pod/{pod}", "--for=jsonpath={.status.phase}=Succeeded", "--timeout=60s"
         )
         self.assertEqual(done.returncode, 0, done.stderr)
-        output = kubectl("-n", "default", "logs", pod).stdout
-        # 7 is refused and 28 is timed out. Anything else, such as a DNS error, proves nothing.
-        self.assertRegex(output, r"exit=(7|28)\b")
+        # Any other reason, such as a DNS error, proves nothing about the network policy.
+        self.assertRegex(kubectl("-n", "default", "logs", pod).stdout, r"^blocked (ECONNREFUSED|TimeoutError)")
 
-    @unittest.skipUnless(os.environ.get("HORREO_TEST_REPO"), "HORREO_TEST_REPO is not a writable Git repository")
-    def test_git_change_reaches_the_cluster(self):
-        message = f"Changed at {int(time.time())}"
-        with tempfile.TemporaryDirectory() as clone:
-            def git(*args):
-                subprocess.run(["git", "-C", clone, *args], check=True, capture_output=True)
 
-            git("clone", "-q", os.environ["HORREO_TEST_REPO"], ".")
-            path = Path(clone, VALUES)
-            values = yaml.safe_load(path.read_text(encoding="utf-8"))
-            values["env"]["PODINFO_UI_MESSAGE"] = message
-            path.write_text(yaml.safe_dump(values), encoding="utf-8")
-            git("-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "-qam", "Change message")
-            git("push", "-q", "origin", "HEAD")
-        self.wait_for(lambda: message in get("hello.dev.localhost")[1], 240, "The change did not arrive")
+class PolicyTest(ClusterTest):
+    """The API server evaluates policies in a server-side dry run, and nothing gets created."""
+
+    def setUp(self):
+        template = deployment(DEV)["spec"]["template"]
+        self.pod = {
+            "apiVersion": "v1", "kind": "Pod",
+            "metadata": {"name": "policy-check", "namespace": DEV}, "spec": template["spec"],
+        }  # fmt: skip
+
+    def create(self, change=None):
+        pod = copy.deepcopy(self.pod)
+        if change:
+            change(pod["spec"], pod["spec"]["containers"][0])
+        return kubectl("create", "--dry-run=server", "-f", "-", stdin=json.dumps(pod))
+
+    def test_a_pod_from_the_chart_is_accepted(self):
+        result = self.create()
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_pods_that_break_a_rule_are_rejected(self):
+        digest = image(DEV).partition("@")[2]
+        cases = {
+            "other registry": (lambda s, c: c.update(image=f"docker.io/library/nginx@{digest}"), "Images must come"),
+            "tag": (lambda s, c: c.update(image=image(DEV).partition("@")[0] + ":main"), "Images must come"),
+            "no limits": (lambda s, c: c.pop("resources"), "CPU and memory limits"),
+            "no memory limit": (lambda s, c: c["resources"]["limits"].pop("memory"), "CPU and memory limits"),
+            "writable": (lambda s, c: c["securityContext"].update(readOnlyRootFilesystem=False), "read-only root"),
+            "init container": (
+                lambda s, c: s.update(initContainers=[{**c, "name": "init", "image": "busybox"}]), "Images must come",
+            ),
+            "root": (lambda s, c: s["securityContext"].update(runAsNonRoot=False, runAsUser=0), "PodSecurity"),
+            "privileged": (
+                lambda s, c: c["securityContext"].update(privileged=True, allowPrivilegeEscalation=True), "PodSecurity",
+            ),
+        }  # fmt: skip
+        for name, (change, reason) in cases.items():
+            with self.subTest(name):
+                result = self.create(change)
+                self.assertNotEqual(result.returncode, 0, "the pod was accepted")
+                self.assertIn(reason, result.stderr)
+
+
+@unittest.skipUnless(REPO, "HORREO_TEST_REPO is not set")
+class DeliveryTest(ClusterTest):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.clone = Path(tmp.name)
+        self.git("clone", "-q", "--branch", "deploy", REPO, ".")
+
+    def git(self, *args):
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+        subprocess.run(["git", "-C", str(self.clone), *identity, *args], check=True, capture_output=True)
+
+    def values(self, environment):
+        return yaml.safe_load((self.clone / f"values-{environment}.yaml").read_text(encoding="utf-8"))
+
+    def push(self, environment, values):
+        (self.clone / f"values-{environment}.yaml").write_text(yaml.safe_dump(values), encoding="utf-8")
+        self.git("commit", "-qam", f"Change {environment}")
+        self.git("push", "-q", "origin", "deploy")
+
+    def test_git_change_reaches_dev(self):
+        values = self.values("dev")
+        values["env"]["TEST_MARK"] = mark = str(int(time.time()))
+        self.push("dev", values)
+
+        def arrived():
+            env = deployment(DEV)["spec"]["template"]["spec"]["containers"][0].get("env", [])
+            return {"name": "TEST_MARK", "value": mark} in env
+
+        self.wait_for(arrived, 240, "The change did not arrive")
+
+    def test_promotion_and_rollback(self):
+        self.assertIsNone(deployment(PROD), "prod must start empty")
+        self.push("prod", {**self.values("prod"), "image": self.values("dev")["image"]})
+        self.wait_for(lambda: get(f"{SERVICE}.prod.localhost") == 200, 240, f"{PROD} does not answer")
+        self.assertEqual(image(PROD), image(DEV))
+
+        self.git("revert", "--no-edit", "HEAD")
+        self.git("push", "-q", "origin", "deploy")
+        self.wait_for(lambda: deployment(PROD) is None, 240, "Reverting did not empty prod")
 
 
 if __name__ == "__main__":

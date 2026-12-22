@@ -103,8 +103,9 @@ jobs:
       contents: read
     env:
       # Argo CD reads this checkout from a Git server on the runner, not from GitHub.
-      # The tests can then push a change without any GitHub permission.
-      HORREO_TEST_REPO: /tmp/git/platform.git
+      # The tests can then push changes without any GitHub permission.
+      HORREO_TEST_SERVICE: smoke-test
+      HORREO_TEST_REPO: /tmp/git/smoke-test.git
       TF_VAR_repo_url: git://host.k3d.internal/platform.git
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -132,10 +133,30 @@ jobs:
           echo "${checksum}  /tmp/k3d" | sha256sum --check
           sudo install /tmp/k3d /usr/local/bin/k3d
       - run: python -m pip install -r requirements-dev.txt
-      - name: Serve this checkout over Git
+      - name: Serve this checkout and a test service over Git
         run: |
-          git init --quiet --bare --initial-branch=main "$HORREO_TEST_REPO"
-          git push --quiet "$HORREO_TEST_REPO" HEAD:refs/heads/main
+          git config --global user.name test
+          git config --global user.email test@example.com
+          git init --quiet --bare --initial-branch=main /tmp/git/platform.git
+          git init --quiet --bare --initial-branch=deploy "$HORREO_TEST_REPO"
+
+          # Real services stay out: a broken one must not fail the platform's own CI.
+          git clone --quiet . /tmp/platform
+          cd /tmp/platform
+          git rm --quiet --ignore-unmatch 'services/*.yaml'
+          mkdir -p services
+          cp tests/cluster/fixture/service.yaml services/smoke-test.yaml
+          git add services
+          git commit --quiet --message "Register only the test service"
+          git push --quiet /tmp/git/platform.git HEAD:refs/heads/main
+
+          git init --quiet /tmp/smoke-test
+          cd /tmp/smoke-test
+          cp /tmp/platform/tests/cluster/fixture/values-*.yaml .
+          git add .
+          git commit --quiet --message "Add values"
+          git push --quiet "$HORREO_TEST_REPO" HEAD:refs/heads/deploy
+
           git daemon --detach --export-all --base-path=/tmp/git
       - name: Create everything from scratch
         run: time task up

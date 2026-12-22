@@ -117,9 +117,10 @@ tasks:
   wait:
     internal: true
     cmds:
-      # root is healthy only when every Application below it is.
+      # root is healthy once the ApplicationSet has created one Application per service.
       - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m"
       - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m"
+      - "{{.KUBECTL}} -n argocd wait applications --all --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m"
 
   down:
     desc: Delete the cluster and everything in it
@@ -141,9 +142,11 @@ tasks:
     desc: Show where everything is
     silent: true
     cmds:
-      - |
-        echo "Argo CD        http://argocd.localhost:8080 (user: admin, password: task password)"
-        echo "Example        http://hello.dev.localhost:8080"
+      - 'echo "Argo CD: user admin, password from: task password"'
+      - >-
+        {{.KUBECTL}} get ingress --all-namespaces
+        -o go-template='{{"{{range .items}}{{range .spec.rules}}http://{{.host}}:8080 {{end}}{{end}}"}}'
+      - echo
 
   password:
     desc: Print the initial Argo CD admin password
