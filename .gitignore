@@ -1,0 +1,26 @@
+# Secrets and cluster access
+.env
+kubeconfig
+*.kubeconfig
+
+# OpenTofu (.terraform.lock.hcl is committed)
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+crash.log
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# Tools, editors and OS
+.task/
+.superpowers/
+.idea/
+.vscode/
+*.swp
+.DS_Store
+Thumbs.db
