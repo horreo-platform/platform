@@ -1,7 +1,7 @@
 variable "repo_url" {
   description = "Git repository that Argo CD reads"
   type        = string
-  default     = "https://github.com/marcosarguellesrivera/platform.git"
+  default     = "https://github.com/horreo-platform/platform.git"
 }
 
 variable "revision" {
