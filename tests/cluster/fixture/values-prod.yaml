@@ -1,7 +1,8 @@
 ---
+# An older version than dev, so the tests can promote and roll back.
 image:
-  repository: ""
-  digest: ""
+  repository: ghcr.io/horreo-platform/payments-api
+  digest: sha256:d2560ee018b5f1c7300a87f234d285cb18287e740dea9142d5899a9d0b374a3c
 replicas: 1
 env:
   LOG_LEVEL: info

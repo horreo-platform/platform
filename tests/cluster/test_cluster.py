@@ -128,7 +128,11 @@ class PolicyTest(ClusterTest):
             "no memory limit": (lambda s, c: c["resources"]["limits"].pop("memory"), "CPU and memory limits"),
             "writable": (lambda s, c: c["securityContext"].update(readOnlyRootFilesystem=False), "read-only root"),
             "init container": (
-                lambda s, c: s.update(initContainers=[{**c, "name": "init", "image": "busybox"}]), "Images must come",
+                lambda s, c: s.update(initContainers=[
+                    # Init containers cannot have probes: Kubernetes would reject the pod before the policy does.
+                    {k: v for k, v in c.items() if not k.endswith("Probe")} | {"name": "init", "image": "busybox"}
+                ]),
+                "Images must come",
             ),
             "root": (lambda s, c: s["securityContext"].update(runAsNonRoot=False, runAsUser=0), "PodSecurity"),
             "privileged": (
@@ -174,14 +178,20 @@ class DeliveryTest(ClusterTest):
         self.wait_for(arrived, 240, "The change did not arrive")
 
     def test_promotion_and_rollback(self):
-        self.assertIsNone(deployment(PROD), "prod must start empty")
+        previous, promoted = image(PROD), image(DEV)
+        self.assertNotEqual(previous, promoted, "prod must start with another version")
         self.push("prod", {**self.values("prod"), "image": self.values("dev")["image"]})
-        self.wait_for(lambda: get(f"{SERVICE}.prod.localhost") == 200, 240, f"{PROD} does not answer")
-        self.assertEqual(image(PROD), image(DEV))
+        self.wait_for_prod(promoted)
 
         self.git("revert", "--no-edit", "HEAD")
         self.git("push", "-q", "origin", "deploy")
-        self.wait_for(lambda: deployment(PROD) is None, 240, "Reverting did not empty prod")
+        self.wait_for_prod(previous)
+
+    def wait_for_prod(self, expected):
+        self.wait_for(lambda: image(PROD) == expected, 240, f"{PROD} did not change to {expected}")
+        rollout = kubectl("-n", PROD, "rollout", "status", f"deployment/{SERVICE}", "--timeout=120s")
+        self.assertEqual(rollout.returncode, 0, rollout.stderr)
+        self.assertEqual(get(f"{SERVICE}.prod.localhost"), 200)
 
 
 if __name__ == "__main__":
