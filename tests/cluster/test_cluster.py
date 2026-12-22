@@ -188,10 +188,23 @@ class DeliveryTest(ClusterTest):
         self.wait_for_prod(previous)
 
     def wait_for_prod(self, expected):
-        self.wait_for(lambda: image(PROD) == expected, 240, f"{PROD} did not change to {expected}")
-        rollout = kubectl("-n", PROD, "rollout", "status", f"deployment/{SERVICE}", "--timeout=120s")
-        self.assertEqual(rollout.returncode, 0, rollout.stderr)
-        self.assertEqual(get(f"{SERVICE}.prod.localhost"), 200)
+        """Send requests during the whole change: none may fail."""
+        # Not /readyz: a pod that is shutting down answers 503 there while it still serves requests.
+        failed, finished = [], None
+        deadline = time.monotonic() + 300
+        # Keep going for 15 s after the change, until the old pod has stopped.
+        while finished is None or time.monotonic() < finished + 15:
+            self.assertLess(time.monotonic(), deadline, f"{PROD} did not change to {expected}")
+            for _ in range(10):
+                status = get(f"{SERVICE}.prod.localhost", "/healthz")
+                if status != 200:
+                    failed.append(status)
+                time.sleep(0.1)
+            if finished is None and image(PROD) == expected:
+                rollout = kubectl("-n", PROD, "rollout", "status", f"deployment/{SERVICE}", "--watch=false")
+                if "successfully rolled out" in rollout.stdout:
+                    finished = time.monotonic()
+        self.assertEqual(failed, [], "Some requests failed during the change")
 
 
 if __name__ == "__main__":
