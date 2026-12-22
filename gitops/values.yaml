@@ -1,0 +1,5 @@
+---
+# OpenTofu sets the three values in the root Application.
+repoURL: ""
+revision: ""
+monitoring: false

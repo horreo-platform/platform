@@ -4,6 +4,9 @@ extends: default
 ignore: |
   .venv/
   charts/*/templates/
+  gitops/templates/
+  infra/root-app/templates/
+  infra/.terraform/
 
 rules:
   line-length:

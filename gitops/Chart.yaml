@@ -1,0 +1,7 @@
+---
+# The root Application renders this chart. Each template is another Application.
+apiVersion: v2
+name: gitops
+description: Applications that Argo CD runs on the platform
+type: application
+version: 0.1.0

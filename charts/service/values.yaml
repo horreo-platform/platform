@@ -1,0 +1,26 @@
+---
+# Set by the platform for each Application.
+name: ""
+owner: ""
+environment: ""  # dev or prod
+
+# Set by the service in its deploy branch.
+image:
+  repository: ""
+  # Without a digest the chart renders nothing: the service is not promoted yet.
+  digest: ""
+replicas: 1
+env: {}
+
+resources:
+  requests:
+    cpu: 25m
+    memory: 64Mi
+  limits:
+    cpu: 250m
+    memory: 128Mi
+
+# Resources that need the Prometheus Operator CRDs. They must stay off in the
+# minimal profile: Argo CD cannot sync a kind that the cluster does not know.
+monitoring:
+  enabled: false

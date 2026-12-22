@@ -10,6 +10,8 @@ TOOL_INPUTS = {
     "opentofu/setup-opentofu": ("tofu_version", "tofu"),
     "go-task/setup-task": ("version", "task"),
     "actions/setup-python": ("python-version", "python"),
+    "azure/setup-helm": ("version", "helm"),
+    "azure/setup-kubectl": ("version", "kubectl"),
 }
 
 EXACT_VERSION = re.compile(r"v?\d+\.\d+\.\d+([.+-][\w.+-]+)?")
@@ -81,7 +83,7 @@ def check_workflow(path, versions):
         expected = versions["tools"][tool]["version"]
         inputs = step.get("with")
         given = dict((k.value, v.value) for k, v in inputs.value) if inputs else {}
-        if given.get(key) != expected:
+        if (given.get(key) or "").removeprefix("v") != expected:
             problems.append(f"{name}: '{key}' must be {expected}, found {given.get(key)}")
     return problems
 
@@ -111,16 +113,23 @@ def check_requirements(root, linters):
     return problems
 
 
-def check_tofu(root, version):
+def check_tofu(root, version, providers):
     expected = f"= {version}"
     problems = []
     declared = False
-    for path in sorted((root / "infra").glob("*.tf")):
+    found = {}
+    for path in sorted(p for p in (root / "infra").rglob("*.tf") if ".terraform" not in p.parts):
         code = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
         for value in re.findall(r'^\s*(?:terraform\s*\{\s*)?required_version\s*=\s*"([^"]*)"', code, re.MULTILINE):
             declared = True
             if value != expected:
                 problems.append(f"infra/{path.name}: required_version is '{value}', must be '{expected}'")
+        for name, value in re.findall(r'^\s*(\w+)\s*=\s*\{[^{}]*?\bversion\s*=\s*"([^"]*)"', code, re.MULTILINE):
+            found[name] = value
+    for name in sorted(found.keys() | providers.keys()):
+        wanted = f"= {providers[name]['version']}" if name in providers else "not listed in versions.yaml"
+        if found.get(name) != wanted:
+            problems.append(f"infra/: provider {name} is '{found.get(name)}', versions.yaml: {wanted}")
     if not declared:
         problems.append(f"infra/: no required_version found, expected '{expected}'")
     return problems
@@ -138,7 +147,7 @@ def check_readme(root, version):
 def check_exact_versions(versions):
     """Reject ranges such as `5.x` or `>=96`."""
     found = {f"linters: {name}": version for name, version in versions["linters"].items()}
-    for section in ("tools", "cluster", "charts", "actions"):
+    for section in ("tools", "cluster", "providers", "charts", "actions"):
         for name, entry in versions.get(section, {}).items():
             found[f"{section}: {name}"] = entry.get("version")
     return [
@@ -167,7 +176,7 @@ def check(root):
         name = path.relative_to(root).as_posix()
         problems += [f"{name}: {problem}" for problem in check_workflow(path, versions)]
     problems += check_requirements(root, versions["linters"])
-    problems += check_tofu(root, versions["tools"]["tofu"]["version"])
+    problems += check_tofu(root, versions["tools"]["tofu"]["version"], versions.get("providers", {}))
     problems += check_readme(root, versions["tools"]["task"]["version"])
     return problems
 

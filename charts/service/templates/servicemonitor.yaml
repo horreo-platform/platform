@@ -1,0 +1,17 @@
+{{- if and .Values.image.digest .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Values.name }}
+  labels:
+    {{- include "service.labels" . | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "service.selectorLabels" . | nindent 6 }}
+  # Copied from the Service to every metric. Prometheus Operator already adds `service`.
+  targetLabels: [env, owner]
+  endpoints:
+    - port: http
+      path: /metrics
+{{- end }}

@@ -1,3 +1,6 @@
+# Private notes
+*.local.md
+
 # Secrets and cluster access
 .env
 kubeconfig
