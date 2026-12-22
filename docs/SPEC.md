@@ -98,6 +98,8 @@ La conexión va siempre **del clúster hacia GitHub**. GitHub no puede entrar en
 
 Se usa una organización gratuita de GitHub porque permite instalar una GitHub App limitada a ella y separa los servicios de prueba del perfil personal. Los repositorios serán públicos.
 
+La organización es `horreo-platform`. En este documento, `ORG` se refiere a ella.
+
 ### Estructura de `platform`
 
 ```text
@@ -397,6 +399,6 @@ El siguiente proyecto investigará las alertas de esta plataforma. Para facilita
 
 ## 13. Decisiones pendientes
 
-1. Nombre del proyecto y de la organización
+1. ~~Nombre del proyecto y de la organización~~: Horreo y `horreo-platform`
 2. Canal de las alertas: solo Alertmanager, Telegram o Discord. Propuesta: empezar solo con Alertmanager
 3. Lenguaje de la plantilla. Propuesta: TypeScript, porque ya lo conoces y el foco es la plataforma
