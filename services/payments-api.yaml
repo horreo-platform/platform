@@ -1,0 +1,6 @@
+---
+name: payments-api
+owner: marcosarguellesrivera
+description: Payments API
+template: node-api
+repoURL: https://github.com/horreo-platform/payments-api.git
