@@ -1,0 +1,61 @@
+# Called by a service to propose for prod exactly what dev runs. Nothing is rebuilt.
+name: Service promote
+
+on:
+  workflow_call:
+
+permissions: {}
+
+concurrency:
+  group: service-promote
+  cancel-in-progress: false
+
+jobs:
+  promote:
+    name: Open the promotion PR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          ref: deploy
+          persist-credentials: false
+      - name: Copy the image from dev to prod
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          digest=$(yq '.image.digest // ""' values-dev.yaml)
+          if [[ ! $digest =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::dev has no image yet, so there is nothing to promote"
+            exit 1
+          fi
+          if [ "$digest" = "$(yq '.image.digest // ""' values-prod.yaml)" ]; then
+            echo "prod already runs $digest" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          short=${digest#sha256:}
+          short=${short::12}
+          branch="promote-$short"
+          gh auth setup-git
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch --quiet --create "$branch"
+          yq -i '.image = load("values-dev.yaml").image' values-prod.yaml
+          git commit --quiet --all --message "Promote $short to prod"
+          git push --quiet --force origin "$branch"
+
+          url=$(gh pr list --head "$branch" --base deploy --state open --json url --jq '.[].url')
+          if [ -z "$url" ]; then
+            if ! url=$(gh pr create --base deploy --head "$branch" --title "Promote $short to prod" \
+              --body "Deploys to prod the image that dev runs now: \`$digest\`. To roll back, revert this PR."); then
+              echo "::error::Could not open the PR. Allow GitHub Actions to create pull requests in the" \
+                "organization settings, or open it by hand:" \
+                "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/compare/deploy...$branch"
+              exit 1
+            fi
+          fi
+          echo "Review and merge $url" | tee -a "$GITHUB_STEP_SUMMARY"
