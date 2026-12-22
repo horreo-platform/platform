@@ -14,6 +14,9 @@ TOOL_INPUTS = {
     "azure/setup-kubectl": ("version", "kubectl"),
 }
 
+# Environment variables that pin a tool, and where versions.yaml has its value.
+ENV_PINS = {"TRIVY_VERSION": ("trivy", "version"), "TRIVY_SHA256": ("trivy", "linux_amd64_sha256")}
+
 EXACT_VERSION = re.compile(r"v?\d+\.\d+\.\d+([.+-][\w.+-]+)?")
 
 
@@ -69,6 +72,9 @@ def check_workflow(path, versions):
             value = str(step[key].value) if key in step else ""
             if value.endswith(("-latest", ":latest")):
                 problems.append(f"{key}: '{value}' must be pinned, never latest")
+        for variable, (tool, field) in ENV_PINS.items():
+            if variable in step and step[variable].value != versions["ci"][tool][field]:
+                problems.append(f"{variable} is '{step[variable].value}', versions.yaml: {versions['ci'][tool][field]}")
         if "uses" not in step:
             continue
         # PyYAML drops comments, so read the rest of the line after the value.
@@ -147,7 +153,7 @@ def check_readme(root, version):
 def check_exact_versions(versions):
     """Reject ranges such as `5.x` or `>=96`."""
     found = {f"linters: {name}": version for name, version in versions["linters"].items()}
-    for section in ("tools", "cluster", "providers", "charts", "actions"):
+    for section in ("tools", "ci", "cluster", "providers", "charts", "actions"):
         for name, entry in versions.get(section, {}).items():
             found[f"{section}: {name}"] = entry.get("version")
     return [

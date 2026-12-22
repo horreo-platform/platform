@@ -18,6 +18,10 @@ tools:
     version: "1.2.3"
   task:
     version: "3.4.5"
+ci:
+  trivy:
+    version: "5.0.0"
+    linux_amd64_sha256: abc
 providers:
   helm:
     version: "4.0.0"
@@ -210,6 +214,10 @@ class CheckTest(unittest.TestCase):
     def test_missing_required_version(self):
         self.replace("infra/versions.tf", '  required_version = "= 1.2.3"\n  req', "  req")
         self.assert_problem("required_version", "= 1.2.3")
+
+    def test_different_pin_in_an_environment_variable(self):
+        self.replace(WORKFLOW_PATH, "    steps:", '    env:\n      TRIVY_VERSION: "4.0.0"\n    steps:')
+        self.assert_problem("TRIVY_VERSION", "5.0.0")
 
     def test_different_provider_version(self):
         self.replace("infra/versions.tf", "= 4.0.0", "~> 4.0")
