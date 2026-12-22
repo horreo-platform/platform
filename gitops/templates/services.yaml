@@ -1,0 +1,67 @@
+# One Application per file in services/ and environment.
+# Expressions inside backticks are for Argo CD, not for Helm.
+apiVersion: argoproj.io/v1alpha1
+kind: ApplicationSet
+metadata:
+  name: services
+  namespace: argocd
+spec:
+  goTemplate: true
+  goTemplateOptions: ["missingkey=error"]
+  generators:
+    - matrix:
+        generators:
+          - git:
+              repoURL: {{ .Values.repoURL | quote }}
+              revision: {{ .Values.revision | quote }}
+              requeueAfterSeconds: 60
+              files:
+                - path: services/*.yaml
+          - list:
+              elements:
+                - environment: dev
+                - environment: prod
+  template:
+    metadata:
+      name: {{ `'{{ .name }}-{{ .environment }}'` }}
+      finalizers:
+        # Deleting the Application also deletes what it deployed.
+        - resources-finalizer.argocd.argoproj.io
+    spec:
+      project: default
+      sources:
+        - repoURL: {{ .Values.repoURL | quote }}
+          targetRevision: {{ .Values.revision | quote }}
+          path: charts/service
+          helm:
+            valueFiles:
+              - {{ `'$values/values-{{ .environment }}.yaml'` }}
+            # These win over the service's own file, so a service cannot pose as another.
+            valuesObject:
+              name: {{ `'{{ .name }}'` }}
+              owner: {{ `'{{ .owner }}'` }}
+              environment: {{ `'{{ .environment }}'` }}
+              monitoring:
+                enabled: {{ .Values.monitoring }}
+        - repoURL: {{ `'{{ .repoURL }}'` }}
+          targetRevision: deploy
+          ref: values
+      destination:
+        server: https://kubernetes.default.svc
+        namespace: {{ `'{{ .name }}-{{ .environment }}'` }}
+      syncPolicy:
+        automated:
+          prune: true
+          selfHeal: true
+          # Lets a service go back to "not promoted", when the chart renders nothing.
+          allowEmpty: true
+        managedNamespaceMetadata:
+          labels:
+            # The admission policy applies to namespaces with the `service` label.
+            service: {{ `'{{ .name }}'` }}
+            env: {{ `'{{ .environment }}'` }}
+            owner: {{ `'{{ .owner }}'` }}
+            # Built into Kubernetes: no root, no privileged containers, no host access.
+            pod-security.kubernetes.io/enforce: restricted
+        syncOptions:
+          - CreateNamespace=true

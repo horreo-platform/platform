@@ -1,5 +1,8 @@
 ---
-# OpenTofu sets the three values in the root Application.
+# OpenTofu sets these three values in the root Application.
 repoURL: ""
 revision: ""
 monitoring: false
+
+# Services can only run images from here.
+imageRegistry: ghcr.io/horreo-platform/

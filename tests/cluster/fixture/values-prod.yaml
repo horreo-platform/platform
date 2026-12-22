@@ -1,0 +1,7 @@
+---
+image:
+  repository: ""
+  digest: ""
+replicas: 1
+env:
+  LOG_LEVEL: info
