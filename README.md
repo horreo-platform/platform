@@ -6,9 +6,9 @@ writing Kubernetes manifests.
 
 ## Status
 
-Phase 1 (cluster and GitOps). `task up` creates a local cluster, installs Argo CD and lets it deploy an example
-service from this repository. CI does the same on a temporary cluster for every pull request. The service template,
-its pipeline and monitoring do not exist yet.
+Phase 2 (the full path of a service). A merge in a service repository is tested, scanned, published and deployed to
+`dev`. Promoting to `prod` is a pull request. CI checks the platform on a temporary cluster for every pull request.
+Monitoring and the form that creates services do not exist yet.
 
 The design and the phase plan are in [docs/SPEC.md](docs/SPEC.md) (in Spanish).
 
@@ -49,8 +49,19 @@ task down     # deletes the cluster and everything in it
 task up
 ├── k3d       creates the cluster                      cluster/k3d.yaml
 └── OpenTofu  installs Argo CD and the root app        infra/
-    └── Argo CD  reads the list of applications        gitops/
+    └── Argo CD  finds the registered services         services/
         └── deploys each one with the common chart     charts/service/
+```
+
+A service is a repository of its own, such as [payments-api](https://github.com/horreo-platform/payments-api), created
+from [template-node-api](https://github.com/horreo-platform/template-node-api):
+
+```text
+merge in main
+└── service-ci.yml       test, build, scan, publish, write the digest to values-dev.yaml
+    └── Argo CD          deploys dev
+        └── Promote      opens a pull request that copies the digest to values-prod.yaml
+            └── Argo CD  deploys prod
 ```
 
 After that, changes reach the cluster through Git: Argo CD checks this repository every 60 seconds. The reasons
