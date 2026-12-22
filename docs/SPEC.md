@@ -111,9 +111,8 @@ platform/
 ├── cluster/k3d.yaml
 ├── infra/                       # OpenTofu: instala Argo CD y la app raíz
 ├── gitops/                      # Chart que renderiza la app raíz (app of apps)
-│   ├── values.yaml              # Interruptor de monitorización
-│   ├── templates/               # Una Application por archivo y el ApplicationSet
-│   ├── examples/                # Servicio de ejemplo de la fase 1
+│   ├── values.yaml              # Interruptor de monitorización y registro permitido
+│   ├── templates/               # ApplicationSet de los servicios y políticas
 │   └── platform/                # Monitorización, logs y políticas
 ├── charts/service/              # Chart común a todos los servicios
 ├── services/                    # Un YAML por servicio registrado
@@ -145,7 +144,7 @@ Cada decisión de esta tabla tendrá un ADR breve en inglés en `docs/adr/`.
 | Entrada HTTP | Traefik | Ya viene con k3s | Otro controlador |
 | Métricas | kube-prometheus-stack | Estándar, incluye alertas y Grafana | Stack a mano |
 | Logs | Loki en modo monolítico y Alloy | Bajo consumo | Elastic |
-| Políticas | ValidatingAdmissionPolicy | Nativo de Kubernetes, sin pods extra | Kyverno: más completo, pero consume memoria |
+| Políticas | Pod Security `restricted` y ValidatingAdmissionPolicy | Nativos de Kubernetes, sin pods extra | Kyverno: más completo, pero consume memoria |
 | Tareas | Taskfile | Funciona igual en Windows y Linux | Make |
 
 **Quién crea el clúster:** el clúster lo crea k3d desde `cluster/k3d.yaml` y OpenTofu instala lo que va dentro. Así no se depende de un provider de la comunidad para k3d. En una versión para Azure, OpenTofu sí crearía el clúster.
@@ -233,7 +232,9 @@ Un `ApplicationSet` combina los archivos de `services/*.yaml` con los entornos `
 | Publicar en GHCR | No | Sí | Se detiene |
 | Actualizar `values-dev.yaml` | No | Sí | Reintenta si otro commit se adelantó |
 
-El escaneo va antes de publicar, para que una imagen rechazada no llegue al registro. Un grupo de concurrencia por repositorio evita que dos ejecuciones escriban a la vez.
+El escaneo va antes de publicar, para que una imagen rechazada no llegue al registro. Se construye y escanea en un job sin permisos de escritura, y otro publica ese mismo archivo. Un grupo de concurrencia por rama hace que las ejecuciones de `main` esperen su turno: así un commit antiguo no puede desplegarse encima de uno nuevo.
+
+Los servicios llaman a los workflows de `platform` con `@main` y no por SHA. Es una excepción a propósito: una mejora del pipeline tiene que llegar a todos.
 
 ## 7. Seguridad
 
@@ -245,7 +246,8 @@ El escaneo va antes de publicar, para que una imagen rechazada no llegue al regi
 - **Políticas del clúster**, aplicadas a los namespaces de servicios:
   - Imágenes solo de `ghcr.io/ORG/` y con digest
   - Límites de CPU y memoria obligatorios
-  - Sin root, sin contenedores privilegiados y con el sistema de archivos en solo lectura
+  - Sin root y sin contenedores privilegiados (nivel `restricted` de Pod Security)
+  - Sistema de archivos en solo lectura
 - **Secretos:** ninguno en Git. En la v1 solo existen los de la plataforma, que `task up` lee de un `.env` ignorado por Git.
 - **Red:** cada namespace solo acepta tráfico de Traefik y de Prometheus.
 
@@ -391,8 +393,9 @@ El siguiente proyecto investigará las alertas de esta plataforma. Para facilita
 | Riesgo | Respuesta |
 |---|---|
 | Falta memoria | Perfil `minimal`, retención corta y medición en cada fase |
-| Las imágenes de GHCR se crean como privadas | Comprobarlo en la fase 2. Si ocurre, hacer público el paquete o usar un `imagePullSecret` |
-| El primer pipeline no arranca al crear el repositorio desde la plantilla | Comprobarlo en la fase 4. Si ocurre, lanzarlo desde el workflow de alta |
+| Las imágenes de GHCR se crean como privadas | Confirmado en la fase 2. Solo se puede cambiar desde la web, una vez por servicio. La fase 4 debe avisar de ese paso o usar un `imagePullSecret` |
+| El primer pipeline no arranca al crear el repositorio desde la plantilla | En la fase 2 arrancó solo al crearlo con un usuario. Falta comprobarlo con la GitHub App en la fase 4 |
+| El primer pipeline termina antes de que exista la rama `deploy` | El alta crea la rama nada más crear el repositorio |
 | `*.localhost` no resuelve en alguna herramienta | Usar `curl --resolve` o el archivo `hosts` |
 | El alcance crece | Lo que no esté en la fase actual va a un issue |
 | Parece un montaje de herramientas sin criterio | ADR, pruebas, cifras medidas y límites explicados |
@@ -401,4 +404,4 @@ El siguiente proyecto investigará las alertas de esta plataforma. Para facilita
 
 1. ~~Nombre del proyecto y de la organización~~: Horreo y `horreo-platform`
 2. Canal de las alertas: solo Alertmanager, Telegram o Discord. Propuesta: empezar solo con Alertmanager
-3. Lenguaje de la plantilla. Propuesta: TypeScript, porque ya lo conoces y el foco es la plataforma
+3. ~~Lenguaje de la plantilla~~: TypeScript
