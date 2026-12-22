@@ -1,0 +1,63 @@
+---
+# Reference: https://github.com/argoproj/argo-helm/tree/main/charts/argo-cd
+global:
+  domain: argocd.localhost
+
+# Not needed: one local admin user and no notifications.
+dex:
+  enabled: false
+notifications:
+  enabled: false
+
+configs:
+  params:
+    # Traefik serves plain HTTP on localhost, so Argo CD must not redirect to HTTPS.
+    server.insecure: true
+  cm:
+    # Ask Git every 60 seconds. Jitter would add up to another minute.
+    timeout.reconciliation: 60s
+    timeout.reconciliation.jitter: 0s
+    # Without this an Application counts as healthy before its children are.
+    # https://argo-cd.readthedocs.io/en/stable/operator-manual/health/#argocd-app
+    resource.customizations.health.argoproj.io_Application: |
+      hs = {}
+      hs.status = "Progressing"
+      hs.message = ""
+      if obj.status ~= nil then
+        if obj.status.health ~= nil then
+          hs.status = obj.status.health.status
+          if obj.status.health.message ~= nil then
+            hs.message = obj.status.health.message
+          end
+        end
+      end
+      return hs
+
+server:
+  ingress:
+    enabled: true
+    ingressClassName: traefik
+  resources: &small
+    requests: {cpu: 25m, memory: 64Mi}
+    limits: {cpu: 500m, memory: 256Mi}
+
+controller:
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 768Mi}
+
+repoServer:
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {cpu: "1", memory: 512Mi}
+  copyutil:
+    resources: *small
+
+applicationSet:
+  resources: *small
+
+redis:
+  resources: *small
+
+redisSecretInit:
+  resources: *small

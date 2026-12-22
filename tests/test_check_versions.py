@@ -18,6 +18,9 @@ tools:
     version: "1.2.3"
   task:
     version: "3.4.5"
+providers:
+  helm:
+    version: "4.0.0"
 linters:
   yamllint: "1.0.0"
   zizmor: "2.0.0"
@@ -61,6 +64,12 @@ TOFU = """\
 terraform {
   # required_version = "= 0.0.1"
   required_version = "= 1.2.3"
+  required_providers {
+    helm = {
+      source  = "hashicorp/helm"
+      version = "= 4.0.0"
+    }
+  }
 }
 """
 
@@ -199,8 +208,16 @@ class CheckTest(unittest.TestCase):
         self.assert_problem("versions.tf", "= 1.2.3")
 
     def test_missing_required_version(self):
-        self.write("infra/versions.tf", "terraform {}\n")
+        self.replace("infra/versions.tf", '  required_version = "= 1.2.3"\n  req', "  req")
         self.assert_problem("required_version", "= 1.2.3")
+
+    def test_different_provider_version(self):
+        self.replace("infra/versions.tf", "= 4.0.0", "~> 4.0")
+        self.assert_problem("provider helm", "= 4.0.0")
+
+    def test_unlisted_provider(self):
+        self.write("infra/modules/a/main.tf", 'terraform {\n  required_providers {\n    aws = { version = "= 1.0.0" }\n  }\n}\n')
+        self.assert_problem("provider aws", "not listed")
 
     def test_different_task_version_in_readme(self):
         self.replace("README.md", "3.4.5", "3.4.4")

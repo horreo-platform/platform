@@ -104,14 +104,15 @@ Se usa una organización gratuita de GitHub porque permite instalar una GitHub A
 platform/
 ├── CLAUDE.md
 ├── README.md                    # En inglés
-├── Taskfile.yml                 # up, down, status, test, urls
+├── Taskfile.yml                 # up, down, status, test, urls, doctor
 ├── versions.yaml                # Versiones fijadas de todo
 ├── cluster/k3d.yaml
 ├── infra/                       # OpenTofu: instala Argo CD y la app raíz
-├── gitops/
-│   ├── root.yaml                # App of apps
-│   ├── platform/                # Monitorización, logs y políticas
-│   └── services-appset.yaml     # Genera dev y prod por cada servicio
+├── gitops/                      # Chart que renderiza la app raíz (app of apps)
+│   ├── values.yaml              # Interruptor de monitorización
+│   ├── templates/               # Una Application por archivo y el ApplicationSet
+│   ├── examples/                # Servicio de ejemplo de la fase 1
+│   └── platform/                # Monitorización, logs y políticas
 ├── charts/service/              # Chart común a todos los servicios
 ├── services/                    # Un YAML por servicio registrado
 ├── .github/workflows/
@@ -154,7 +155,7 @@ Cada decisión de esta tabla tendrá un ADR breve en inglés en `docs/adr/`.
 - **Promtail:** sustituido por Alloy.
 - **Trivy:** en marzo de 2026 se comprometieron casi todas las etiquetas de `trivy-action`. Todas las acciones se fijan por SHA completo, nunca por etiqueta.
 
-Las versiones exactas se eligen en la fase 0, consultando la documentación oficial, y se guardan en `versions.yaml`.
+Las versiones exactas se eligen en la fase 0, consultando la documentación oficial, y se guardan en `versions.yaml`. GitHub Actions y OpenTofu obligan a repetir algunas en sus propios archivos: un test falla si no coinciden.
 
 ## 5. Contratos
 
@@ -207,15 +208,17 @@ Etiquetas de métricas: `method`, `route` y `status`. `route` es la ruta definid
 
 Deployment, Service, Ingress, ServiceAccount, NetworkPolicy, ServiceMonitor, reglas de alerta y dashboard. Todos los recursos llevan las etiquetas `service`, `env` y `owner`.
 
+El ServiceMonitor, las reglas de alerta y el dashboard solo se generan con `monitoring.enabled: true`. Sin Prometheus Operator el clúster no conoce esos tipos y Argo CD no podría sincronizar. El valor baja desde un único sitio: `task up` → OpenTofu → app raíz → `gitops` → chart.
+
 ### Despliegue con Argo CD
 
 Un `ApplicationSet` combina los archivos de `services/*.yaml` con los entornos `dev` y `prod`. Cada aplicación usa dos fuentes: el chart de `platform` y los valores de la rama `deploy` del servicio.
 
 - **Namespaces:** `<servicio>-dev` y `<servicio>-prod`
 - **URLs:** `http://<servicio>.dev.localhost:8080` y `http://<servicio>.prod.localhost:8080`
-- **Sincronización:** automática, con `prune` y `selfHeal`
+- **Sincronización:** automática, con `prune`, `selfHeal` y `allowEmpty`. Sin `allowEmpty`, Argo CD se niega a borrar todos los recursos y no se podría revertir la primera promoción
 - **`prod` sin promocionar:** si `values-prod.yaml` no tiene digest, el chart no genera ningún recurso
-- **Consulta a Git:** cada 60 segundos
+- **Consulta a Git:** cada 60 segundos, tanto en Argo CD (`timeout.reconciliation`, sin jitter) como en el generador del `ApplicationSet` (`requeueAfterSeconds`)
 
 ## 6. Pipeline de un servicio
 
@@ -234,7 +237,8 @@ El escaneo va antes de publicar, para que una imagen rechazada no llegue al regi
 
 - **GitHub App propia** para el alta de servicios, instalada solo en `ORG` y con los permisos mínimos. Su clave se guarda únicamente en `platform`, en un environment restringido a `main`.
 - **Permiso de creación:** usar `repository_creation: write`, disponible desde octubre de 2026, en lugar de `administration: write`. Comprobar en la fase 4 qué permisos adicionales exige crear desde una plantilla que incluye workflows.
-- **Pipelines de servicios:** solo `GITHUB_TOKEN`, con `permissions` declarados por job.
+- **Pipelines de servicios:** solo `GITHUB_TOKEN`, con `permissions` declarados por job. La organización debe permitir que Actions cree PR para que funcione **Promote**, y los checks de esas PR esperan a que alguien con permiso de escritura los apruebe.
+- **Registro de servicios:** el alta escribe en `main` de `platform`. Si esa rama exige PR, la GitHub App necesita una excepción limitada a ella.
 - **Entradas del formulario:** se validan y se pasan como variables de entorno. Nunca se insertan directamente en un script.
 - **Políticas del clúster**, aplicadas a los namespaces de servicios:
   - Imágenes solo de `ghcr.io/ORG/` y con digest
@@ -284,7 +288,7 @@ El equipo tiene 16 GB de RAM y Docker Desktop. Presupuesto orientativo, que se m
 
 - Dar 8 GB a WSL2 en `.wslconfig` (`memory=8GB`).
 - Retención de 24 horas en Prometheus y Loki.
-- `task up PROFILE=minimal` levanta el clúster sin monitorización.
+- `task up PROFILE=minimal` levanta el clúster sin monitorización. Es el único perfil hasta la fase 3, que añade `full` y lo deja por defecto.
 - Si se superan los 6 GB, se quita Loki antes que las métricas.
 
 ## 10. Plan por fases
@@ -307,7 +311,7 @@ Cada fase termina con algo que funciona, su documentación y un PR. No se empiez
 
 ### Fase 1: clúster y GitOps
 
-**Se construye:** clúster k3d, OpenTofu con Argo CD, app raíz y chart `service` básico. Se prueba con un servicio de ejemplo y una imagen pública; las políticas llegan en la fase 2.
+**Se construye:** clúster k3d, OpenTofu con Argo CD, app raíz y chart `service` básico. Se prueba con un servicio de ejemplo y una imagen pública; las políticas llegan en la fase 2. El CI crea un k3d temporal en cada PR y ejecuta los criterios; el tiempo y la memoria se miden en el portátil.
 
 **Criterios:**
 - [ ] `task up` funciona desde cero y también si se ejecuta dos veces seguidas
@@ -326,13 +330,13 @@ Cada fase termina con algo que funciona, su documentación y un PR. No se empiez
 - [ ] Revertir el commit de despliegue restaura la versión anterior
 - [ ] Una imagen con una vulnerabilidad crítica conocida no se publica
 - [ ] El clúster rechaza un pod sin límites o de otro registro
-- [ ] El CI levanta un k3d temporal y comprueba el chart
+- [ ] El k3d temporal del CI comprueba también las políticas
 
 **Al terminar, el proyecto ya puede aparecer en el README del perfil.**
 
 ### Fase 3: observabilidad
 
-**Se construye:** Prometheus, Grafana, Loki, Alloy, dashboards, alertas, runbooks y generador de carga con k6. La plantilla añade una variable `FAULT_RATE`, desactivada por defecto, para provocar errores.
+**Se construye:** Prometheus, Grafana, Loki, Alloy, dashboards, alertas, runbooks, generador de carga con k6 y la cuenta de solo lectura de la sección 11. La plantilla añade una variable `FAULT_RATE`, desactivada por defecto, para provocar errores.
 
 **Criterios:**
 - [ ] Un servicio nuevo tiene dashboard y alertas sin configurar nada
@@ -346,6 +350,8 @@ Cada fase termina con algo que funciona, su documentación y un PR. No se empiez
 **Se construye:** GitHub App, `new-service.yml`, workflow de baja y documentación para desarrolladores.
 
 **Orden del alta:** validar, crear el repositorio, esperar al primer pipeline y registrar. El registro va al final para que Argo CD nunca intente desplegar una imagen que no existe.
+
+**Rama `deploy`:** GitHub solo copia la rama principal de una plantilla, salvo con `include_all_branches`. El alta crea esa rama con el nombre de imagen del servicio nuevo.
 
 **Criterios:**
 - [ ] Del formulario a una URL en menos de 10 minutos

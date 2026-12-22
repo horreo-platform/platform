@@ -11,6 +11,7 @@ tools:
     docs: https://docs.docker.com/desktop/release-notes/
   k3d:
     version: "5.9.0"
+    linux_amd64_sha256: 06d8f25bc3a971c4eb29e0ff08429b180402db0f4dec838c9eac427e296800a0  # For CI
     winget: k3d.k3d
     docs: https://github.com/k3d-io/k3d/releases/tag/v5.9.0
   kubectl:
@@ -50,9 +51,14 @@ cluster:
   # Latest minor that Argo CD 3.6 is tested against:
   # https://argo-cd.readthedocs.io/en/stable/operator-manual/tested-kubernetes-versions/
   k3s:
-    version: v1.37.4+k3s1
-    image: docker.io/rancher/k3s:v1.37.4-k3s1
+    version: v1.37.4+k3s1  # The image tag is the same with `-` instead of `+`
 
+# OpenTofu providers. The hashes are in infra/.terraform.lock.hcl.
+providers:
+  helm:
+    version: "3.3.0"
+
+# infra/ reads the Argo CD entry directly from here.
 charts:
   argo-cd:
     version: "10.20.12"
@@ -85,3 +91,9 @@ actions:
   go-task/setup-task:
     version: v2.2.0
     sha: a00fbb05ce67b35648be3c78cbc9fd85354c757e
+  azure/setup-helm:
+    version: v5.1.0
+    sha: 2f5e7bc67f1f9972ab16657bb795f36d8f04de0e
+  azure/setup-kubectl:
+    version: v5.2.0
+    sha: bda439f5f36b99b262ebdcd3613869bddb064c8e

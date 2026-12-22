@@ -1,6 +1,10 @@
 ---
 version: '3'
 
+vars:
+  # Every kubectl call names the context, so it can never reach another cluster.
+  KUBECTL: kubectl --context k3d-horreo
+
 tasks:
   default:
     desc: List the available tasks
@@ -86,6 +90,70 @@ tasks:
 
         exit "$failed"
 
+  up:
+    desc: Create the cluster and install the platform (PROFILE=minimal)
+    vars:
+      PROFILE: '{{.PROFILE | default "minimal"}}'
+      VERSIONS_YAML:
+        sh: cat versions.yaml
+      VERSIONS:
+        ref: fromYaml .VERSIONS_YAML
+      K3S_IMAGE: 'docker.io/rancher/k3s:{{.VERSIONS.cluster.k3s.version | replace "+" "-"}}'
+    preconditions:
+      - sh: '[ {{q .PROFILE}} = minimal ]'
+        msg: Only PROFILE=minimal works for now. The full profile needs the monitoring stack from phase 3.
+    cmds:
+      - |
+        if k3d cluster get horreo >/dev/null 2>&1; then
+          k3d cluster start horreo
+        else
+          k3d cluster create --config cluster/k3d.yaml --image {{q .K3S_IMAGE}}
+        fi
+      - tofu -chdir=infra init -input=false
+      - tofu -chdir=infra apply -input=false -auto-approve -var monitoring={{eq .PROFILE "full"}}
+      - task: wait
+      - task: urls
+
+  wait:
+    internal: true
+    cmds:
+      # root is healthy only when every Application below it is.
+      - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.sync.status}'=Synced --timeout=5m"
+      - "{{.KUBECTL}} -n argocd wait application/root --for=jsonpath='{.status.health.status}'=Healthy --timeout=5m"
+
+  down:
+    desc: Delete the cluster and everything in it
+    cmds:
+      - k3d cluster delete horreo
+      # The state describes a cluster that no longer exists.
+      - rm -f infra/terraform.tfstate infra/terraform.tfstate.backup
+
+  status:
+    desc: Show the node, the Applications and the memory in use
+    cmds:
+      - '{{.KUBECTL}} get nodes'
+      - '{{.KUBECTL}} -n argocd get applications'
+      - >-
+        docker stats --no-stream --format '{{"{{.Name}}: {{.MemUsage}}"}}'
+        k3d-horreo-server-0 k3d-horreo-serverlb
+
+  urls:
+    desc: Show where everything is
+    silent: true
+    cmds:
+      - |
+        echo "Argo CD        http://argocd.localhost:8080 (user: admin, password: task password)"
+        echo "Example        http://hello.dev.localhost:8080"
+
+  password:
+    desc: Print the initial Argo CD admin password
+    silent: true
+    cmds:
+      - >-
+        {{.KUBECTL}} -n argocd get secret argocd-initial-admin-secret
+        -o go-template='{{"{{.data.password | base64decode}}"}}'
+      - echo
+
   setup:
     desc: Install the Python packages used by `task test`
     cmds:
@@ -115,10 +183,22 @@ tasks:
       - python -m unittest discover -s tests
       - python tests/check_versions.py
 
+  test:chart:
+    desc: Lint the charts and test what the service chart renders
+    cmds:
+      - helm lint --strict gitops infra/root-app
+      - python -m unittest discover -s tests/chart
+
+  test:cluster:
+    desc: Test a running cluster (not part of `task test`)
+    cmds:
+      - python -m unittest discover -v -s tests/cluster
+
   test:
-    desc: Run all linters and tests
+    desc: Run all linters and tests that need no cluster
     cmds:
       - task: lint:yaml
       - task: lint:workflows
       - task: test:versions
+      - task: test:chart
       - task: lint:tofu

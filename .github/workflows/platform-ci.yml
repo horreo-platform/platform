@@ -72,3 +72,85 @@ jobs:
           # The wrapper only exposes command output to later steps, which none need.
           tofu_wrapper: false
       - run: task lint:tofu
+
+  chart:
+    name: Charts
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.10"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e  # v2.2.0
+        with:
+          version: "3.55.0"
+      - uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e  # v5.1.0
+        with:
+          version: v4.3.3
+      - run: python -m pip install -r requirements-dev.txt
+      - run: task test:chart
+
+  cluster:
+    name: Temporary cluster
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    env:
+      # Argo CD reads this checkout from a Git server on the runner, not from GitHub.
+      # The tests can then push a change without any GitHub permission.
+      HORREO_TEST_REPO: /tmp/git/platform.git
+      TF_VAR_repo_url: git://host.k3d.internal/platform.git
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0  # v7.1.0
+        with:
+          python-version: "3.12.10"
+      - uses: go-task/setup-task@a00fbb05ce67b35648be3c78cbc9fd85354c757e  # v2.2.0
+        with:
+          version: "3.55.0"
+      - uses: opentofu/setup-opentofu@a1320f892987e89d278cc92dc5adc984fb93aca4  # v2.0.2
+        with:
+          tofu_version: "1.13.12"
+          tofu_wrapper: false
+      - uses: azure/setup-kubectl@bda439f5f36b99b262ebdcd3613869bddb064c8e  # v5.2.0
+        with:
+          version: v1.37.4
+      - name: Install k3d
+        run: |
+          version=$(yq '.tools.k3d.version' versions.yaml)
+          checksum=$(yq '.tools.k3d.linux_amd64_sha256' versions.yaml)
+          curl -fsSLo /tmp/k3d "https://github.com/k3d-io/k3d/releases/download/v${version}/k3d-linux-amd64"
+          echo "${checksum}  /tmp/k3d" | sha256sum --check
+          sudo install /tmp/k3d /usr/local/bin/k3d
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Serve this checkout over Git
+        run: |
+          git init --quiet --bare --initial-branch=main "$HORREO_TEST_REPO"
+          git push --quiet "$HORREO_TEST_REPO" HEAD:refs/heads/main
+          git daemon --detach --export-all --base-path=/tmp/git
+      - name: Create everything from scratch
+        run: time task up
+      - name: Run it again
+        run: time task up
+      - run: task test:cluster
+      - run: task status
+      - name: Show what went wrong
+        if: failure()
+        run: |
+          kubectl get pods --all-namespaces
+          kubectl -n argocd get applications -o yaml
+          kubectl get events --all-namespaces --sort-by=.lastTimestamp | tail -40
+      - name: Delete everything
+        run: |
+          task down
+          test -z "$(docker ps --all --quiet --filter label=k3d.cluster=horreo)"
+          test ! -e infra/terraform.tfstate

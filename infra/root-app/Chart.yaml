@@ -1,0 +1,7 @@
+---
+# Helm only upgrades a local chart when this version changes: bump it with the template.
+apiVersion: v2
+name: root-app
+description: The Application that manages all the others
+type: application
+version: 0.1.0
